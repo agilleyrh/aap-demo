@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: python-tests-${{ github.ref }}
+  group: python-tests-macos15-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,6 +44,7 @@ jobs:
           - os: ubuntu-latest
             python-version: '3.13'
           - os: macos-latest
+            runner: macos-15
             python-version: '3.13'
     steps:
       - name: Checkout code
