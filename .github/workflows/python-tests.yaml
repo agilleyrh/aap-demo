@@ -49,7 +49,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: c9dc8822f0e882c82833a0ab87d5b7ec00d9f22a
+          ref: 95d83db7e11e1b5266a1ab8eb5754d1436c18395
 
       - name: Prefer Git Bash on Windows
         if: runner.os == 'Windows'
@@ -98,7 +98,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          ref: c9dc8822f0e882c82833a0ab87d5b7ec00d9f22a
+          ref: 95d83db7e11e1b5266a1ab8eb5754d1436c18395
 
       - name: Set up Python
         uses: actions/setup-python@v5
