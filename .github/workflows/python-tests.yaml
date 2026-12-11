@@ -105,6 +105,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install test dependencies
+        id: deps
         run: python -m pip install ".[dev,qemu]"
       - name: Install Linux QEMU
         if: runner.os == 'Linux'
@@ -114,17 +115,27 @@ jobs:
         run: command -v qemu-img || brew install qemu
       - name: Install Windows QEMU
         if: runner.os == 'Windows'
-        timeout-minutes: 5
+        id: msys
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-qemu
+          update: true
+      - name: Put Windows QEMU on the native Python process's PATH
+        if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
         run: |
-          choco install qemu -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "$env:ProgramFiles\qemu" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & "$env:ProgramFiles\qemu\qemu-system-x86_64.exe" --version
-      - name: Exercise the local VM and certificate store
+          "$env:MSYS_ROOT\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$env:MSYS_ROOT\ucrt64\bin\qemu-system-x86_64.exe" --version
+      - name: Exercise the local VM lifecycle
         env:
           AAP_DEMO_TEST_QEMU: '1'
-        run: python -m pytest tests/system/test_host_operations.py -q
+        run: python -m pytest tests/system/test_host_operations.py -k qemu_cli -q
+      - name: Exercise the Windows certificate store
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.deps.outcome == 'success' }}
+        run: python -m pytest tests/system/test_host_operations.py -k windows_trust -q
 
   lint:
     name: Lint and type check
