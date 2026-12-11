@@ -93,6 +93,7 @@ jobs:
 
   host-operations:
     name: Native host operations (${{ matrix.os }})
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

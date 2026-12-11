@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from aap_demo.core.context import AppContext
+from aap_demo.core.errors import AapDemoError
 from aap_demo.exec import ssh as ssh_mod
 
 ROUTER_SECRET = "router-certs-default"
@@ -110,8 +111,11 @@ def system_trusts(ctx: AppContext, path: Path, *, system: Optional[str] = None) 
     kind = system or platform.system()
     if kind == "Windows":
         # Windows identifies certificates in the user store by their SHA-1 thumbprint.
-        pem = path.read_text(encoding="ascii")
-        der = base64.b64decode("".join(pem.splitlines()[1:-1]), validate=True)
+        try:
+            pem = path.read_text(encoding="ascii")
+            der = base64.b64decode("".join(pem.splitlines()[1:-1]), validate=True)
+        except (OSError, ValueError):
+            return False
         thumb = hashlib.sha1(der, usedforsecurity=False).hexdigest()
         return bool(ctx.runner.run(["certutil.exe", "-user", "-store", "Root", thumb]).ok)
     if kind == "Darwin":
@@ -243,7 +247,15 @@ def _trust_complete(ctx: AppContext, path: Path, *, system: str) -> bool:
 def _import(ctx: AppContext, path: Path, *, system: str) -> List[str]:
     """Import the CA and return what still needs the user. Empty means trusted."""
     if system == "Windows":
-        result = ctx.runner.run(["certutil.exe", "-user", "-addstore", "Root", str(path)])
+        try:
+            result = ctx.runner.run(
+                ["certutil.exe", "-user", "-addstore", "Root", str(path)], timeout=60
+            )
+        except AapDemoError:
+            return [
+                "Approve the certificate in a Windows terminal with "
+                f'certutil.exe -user -addstore Root "{path}".'
+            ]
         if result.ok and system_trusts(ctx, path, system=system):
             return []
         return ["Could not verify the ingress CA in the current user's Windows Root store."]

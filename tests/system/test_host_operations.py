@@ -74,6 +74,16 @@ def test_qemu_cli_starts_lists_and_removes_real_process(tmp_path):
 
 @pytest.mark.skipif(platform.system() != "Windows", reason="native Windows certificate store")
 def test_windows_trust_import_readback_and_remove(app_ctx, tmp_path):
+    """Use a disposable user store for writes. A real Root write can open a modal
+    Windows approval dialog that has no desktop on a hosted runner.
+    """
+    store = "AAPDemoTest" + uuid.uuid4().hex
+
+    class IsolatedStore(SubprocessRunner):
+        def run(self, argv, **kwargs):
+            assert argv[0:2] == ["certutil.exe", "-user"] and argv[3] == "Root"
+            return super().run([*argv[:3], store, *argv[4:]], **kwargs)
+
     path = tmp_path / "unique root.crt"
     subprocess.run(
         [
@@ -101,9 +111,24 @@ def test_windows_trust_import_readback_and_remove(app_ctx, tmp_path):
     ).hexdigest()
     app_ctx.runner = SubprocessRunner()
     assert not ingress_ca.system_trusts(app_ctx, path)
+    # Read an existing trusted certificate from the actual Windows Root store.
+    command = (
+        "$cert = Get-ChildItem Cert:\\CurrentUser\\Root | Select-Object -First 1; "
+        "[Convert]::ToBase64String($cert.RawData)"
+    )
+    import base64
+
+    encoded = subprocess.check_output(
+        ["powershell.exe", "-NoProfile", "-Command", command], text=True, timeout=30
+    ).strip()
+    trusted = tmp_path / "existing-root.crt"
+    trusted.write_text(ssl.DER_cert_to_PEM_cert(base64.b64decode(encoded)), encoding="ascii")
+    assert ingress_ca.system_trusts(app_ctx, trusted)
+    app_ctx.runner = IsolatedStore()
+    assert not ingress_ca.system_trusts(app_ctx, path)
     try:
         assert ingress_ca._import(app_ctx, path, system="Windows") == []
         assert ingress_ca.system_trusts(app_ctx, path)
     finally:
-        subprocess.run(["certutil.exe", "-user", "-delstore", "Root", thumb], check=True)
+        subprocess.run(["certutil.exe", "-user", "-delstore", store, thumb], check=True, timeout=30)
     assert not ingress_ca.system_trusts(app_ctx, path)
