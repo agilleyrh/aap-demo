@@ -41,14 +41,19 @@ def test_qemu_cli_starts_lists_and_removes_real_process(tmp_path):
     )
 
     def cli(*args):
-        return subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-m", "aap_demo", *args],
             env=env,
             text=True,
             capture_output=True,
-            check=True,
             timeout=120,
-        ).stdout
+        )
+        if result.returncode:
+            diagnostics = [result.stdout, result.stderr]
+            for log in (root / "fleet").glob("node-*/qemu-error.log"):
+                diagnostics.append(log.read_text(errors="replace"))
+            pytest.fail("\n".join(diagnostics))
+        return result.stdout
 
     node = root / "fleet" / "node-1"
     try:
@@ -112,17 +117,12 @@ def test_windows_trust_import_readback_and_remove(app_ctx, tmp_path):
     app_ctx.runner = SubprocessRunner()
     assert not ingress_ca.system_trusts(app_ctx, path)
     # Read an existing trusted certificate from the actual Windows Root store.
-    command = (
-        "$cert = Get-ChildItem Cert:\\CurrentUser\\Root | Select-Object -First 1; "
-        "[Convert]::ToBase64String($cert.RawData)"
+    exported = tmp_path / "existing-root.der"
+    subprocess.run(
+        ["certutil.exe", "-user", "-store", "Root", "0", str(exported)], check=True, timeout=30
     )
-    import base64
-
-    encoded = subprocess.check_output(
-        ["powershell.exe", "-NoProfile", "-Command", command], text=True, timeout=30
-    ).strip()
     trusted = tmp_path / "existing-root.crt"
-    trusted.write_text(ssl.DER_cert_to_PEM_cert(base64.b64decode(encoded)), encoding="ascii")
+    trusted.write_text(ssl.DER_cert_to_PEM_cert(exported.read_bytes()), encoding="ascii")
     assert ingress_ca.system_trusts(app_ctx, trusted)
     app_ctx.runner = IsolatedStore()
     assert not ingress_ca.system_trusts(app_ctx, path)
