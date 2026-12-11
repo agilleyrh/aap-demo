@@ -331,8 +331,17 @@ def _inventory(
         if not machine:
             raise AddonError("AAP Machine credential type missing.")
         cred = api.find("credentials", "Fleet SSH Key", organization=org["id"])
+        if (
+            cred
+            and cred.get("description") != OWNER
+            and not (
+                not cred.get("description")
+                and any(_legacy_node(n) and not (n / "native").exists() for n in nodes)
+            )
+        ):
+            raise AddonError("Refusing to use an unrelated Fleet SSH Key credential.")
         if not cred:
-            api.request(
+            cred = api.request(
                 "/credentials/",
                 "POST",
                 {
@@ -389,6 +398,33 @@ def _inventory(
             },
             inventory=iid,
         )
+
+    if not remove and cred and nodes:
+        limit = ",".join("aap-fleet-" + node.name for node in nodes)
+        try:
+            job = api.request(
+                f"/inventories/{iid}/ad_hoc_commands/",
+                "POST",
+                {"module_name": "ping", "credential": cred["id"], "limit": limit},
+            )
+            jid = job["id"]
+            for _ in range(15):
+                status = api.request(f"/ad_hoc_commands/{jid}/")["status"]
+                if status == "successful":
+                    ctx.console.success(
+                        f"Controller ping job {jid} reached the registered Fleet nodes."
+                    )
+                    break
+                if status in {"failed", "error", "canceled"}:
+                    ctx.console.warn(
+                        f"Controller ping job {jid} ended with status {status}. Check Jobs in AAP."
+                    )
+                    break
+                time.sleep(2)
+            else:
+                ctx.console.info(f"Controller ping job {jid} is still running. Check Jobs in AAP.")
+        except AddonError as exc:
+            ctx.console.warn(f"Fleet hosts were registered. Could not verify the ping job: {exc}")
 
     if purge and inventory.get("description") == OWNER:
         remaining = api.request(f"/inventories/{iid}/hosts/?page_size=1")
@@ -460,15 +496,20 @@ def run(ctx: AppContext, args: argparse.Namespace, action: str) -> int:
                 if (n / "registered").exists()
                 or ((n / "meta").exists() and not (n / "native").exists())
             ]
-            if registered:
-                _inventory(
-                    ctx, root, registered, remove=True, purge=action in {"destroy", "disable"}
-                )
+            purge = action in {"destroy", "disable"}
+            if registered or (purge and (root / "registered").exists()):
+                _inventory(ctx, root, registered, remove=True, purge=purge)
             for node in nodes:
                 _stop(node, psutil)
                 shutil.rmtree(node)
-            if action in {"destroy", "disable"} and not any(root.glob("node-*")):
-                (root / "base.qcow2").unlink(missing_ok=True)
+            if purge and not any(root.glob("node-*")):
+                if nodes or (root / "native-base").exists():
+                    (root / "base.qcow2").unlink(missing_ok=True)
+                if (root / "native-key").exists():
+                    for name in ("ssh_key", "ssh_key.pub", "native-key"):
+                        (root / name).unlink(missing_ok=True)
+                for name in ("native-base", "registered"):
+                    (root / name).unlink(missing_ok=True)
             ctx.console.success(f"QEMU Fleet {action} completed.")
             return 0
         requested_count = getattr(args, "count", None)
@@ -482,7 +523,10 @@ def run(ctx: AppContext, args: argparse.Namespace, action: str) -> int:
         wait = int(ctx.env.get("FLEET_SSH_TIMEOUT", "120"))
         if wait < 0:
             raise AddonError("FLEET_SSH_TIMEOUT must be zero or a positive number of seconds.")
+        creating_base = not (root / "base.qcow2").exists()
         base = _base(ctx, root, getattr(args, "image", "") or "")
+        if creating_base:
+            (root / "native-base").touch()
         key = root / "ssh_key"
         if not key.exists():
             keygen = ctx.runner.run(
@@ -490,6 +534,7 @@ def run(ctx: AppContext, args: argparse.Namespace, action: str) -> int:
             )
             if not keygen.ok:
                 raise AddonError("Could not generate Fleet SSH key.")
+            (root / "native-key").touch()
         public = (root / "ssh_key.pub").read_text().strip()
         selected = nodes if action == "enable" else []
         required = max(0, count - len(selected))
@@ -548,6 +593,7 @@ def run(ctx: AppContext, args: argparse.Namespace, action: str) -> int:
                         hint=f"Inspect {node / 'console.log'} and rerun enable fleet.",
                     )
         if not getattr(args, "no_import", False):
+            (root / "registered").touch()
             for node in selected:
                 (node / "registered").touch()
             _inventory(ctx, root, selected)

@@ -29,7 +29,7 @@ aap-demo fleet --backend qemu remove aap-fleet-node-2
 aap-demo disable fleet --backend qemu
 ```
 
-Replace `PATH` with the local cloud image or an HTTPS URL. In PowerShell, set
+For a non-interactive run, pass a local QCOW2 path or HTTPS URL as `PATH`. In PowerShell, set
 environment variables using `$env:NAME = 'value'`. On macOS and Linux use
 `export NAME=value`. Set `FLEET_DOWNLOAD_IMAGE=true` to download the
 checksummed CentOS Stream 9 cloud image, or supply `FLEET_IMAGE_SHA256`

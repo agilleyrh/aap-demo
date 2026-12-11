@@ -96,9 +96,8 @@ def test_ao_maps_keep_provider_settings_and_do_not_echo_secrets(app_ctx, monkeyp
             if url.startswith("/identity_providers?"):
                 return Response(200, {"resources": [{"name": "Keycloak lab", "id": "idp"}]})
             if url == "/identity_providers/idp":
-                return Response(
-                    200, {"configuration": {"custom": True, "client_secret": "redacted"}}
-                )
+                config = {"custom": True, "client_secret": "redacted"}  # pragma: allowlist secret
+                return Response(200, {"configuration": config})
             assert url == "/groups"
             return Response(200, {"resources": [{"name": g, "id": g} for g in kc.GROUPS]})
 
@@ -196,3 +195,42 @@ def test_invalid_backend_options_fail_before_contacting_cluster(app_ctx, args):
     with pytest.raises(UsageError):
         run(args, env={"AAP_DEMO_DIR": str(app_ctx.paths.state_dir)}, runner=app_ctx.runner)
     assert not app_ctx.runner.calls
+
+
+def test_qemu_registration_pings_only_selected_owned_hosts(app_ctx, tmp_path, monkeypatch):
+    from aap_demo.cluster import preflight
+
+    requested = []
+    hosts = {"aap-fleet-node-1": {"id": 4, "description": qemu.OWNER}}
+
+    class Controller:
+        def __init__(self, ctx):
+            pass
+
+        def find(self, kind, name, **_filters):
+            if kind == "hosts":
+                return hosts.get(name)
+            return {"id": 2, "description": qemu.OWNER}
+
+        def request(self, path, method="GET", body=None):
+            requested.append((path, method, body))
+            if method == "POST":
+                return {"id": 7}
+            return {"status": "successful"}
+
+        def ensure(self, kind, body, **_filters):
+            assert kind == "hosts"
+            hosts[body["name"]] = body
+
+    monkeypatch.setattr(preflight, "setup_kubeconfig", lambda *a, **kw: None)
+    monkeypatch.setattr(qemu, "Controller", Controller)
+    app_ctx.env["FLEET_HOST_GATEWAY_IP"] = "192.0.2.1"
+    node = tmp_path / "node-1"
+    node.mkdir()
+    qemu._inventory(app_ctx, tmp_path, [node])
+    assert requested[0][2] == {"module_name": "ping", "credential": 2, "limit": "aap-fleet-node-1"}
+    assert requested[1][0] == "/ad_hoc_commands/7/"
+    hosts["aap-fleet-node-1"] = {"description": "A different installer created this host."}
+    with pytest.raises(AddonError, match="unrelated Controller host"):
+        qemu._inventory(app_ctx, tmp_path, [node], remove=True)
+    assert all(method != "DELETE" for _, method, _ in requested)

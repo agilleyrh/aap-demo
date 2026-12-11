@@ -302,7 +302,7 @@ class Install:
                 )["id"]
             )
         elif base and model.provider == "ollama":
-            review["openai_api_key"] = "ollama"
+            review["openai_api_key"] = wiring.OLLAMA_INPUTS["api_key"]
         if not base or (model.provider == "external" and not key):
             review.update(openai_base_url="", review_openai_model="", review_ollama_compat=False)
             self.ctx.console.warn(
@@ -383,6 +383,20 @@ class Install:
             ids.append(tmpl["id"])
         return tuple(ids)
 
+    def has_helm_deployment(self) -> bool:
+        selector = "app.kubernetes.io/instance=" + self.release
+        deployments = json.loads(
+            self.run(
+                ["kubectl", "get", "deployment", "-n", self.namespace, "-l", selector, "-o", "json"]
+            )
+        )["items"]
+        return any(
+            d["metadata"].get("annotations", {}).get("meta.helm.sh/release-name") == self.release
+            and d["metadata"].get("labels", {}).get("app.kubernetes.io/name")
+            == "redhat-openshift-mcp-server"
+            for d in deployments
+        )
+
     def install_mcp(self) -> tuple:
         ns = self.namespace
         host = self.option(
@@ -401,12 +415,7 @@ class Install:
                 ),
             )
         elif current["metadata"].get("labels", {}).get(OWNER) != NAME:
-            legacy = kube.read_object(self.ctx, "deployment", self.release, namespace=ns)
-            if (
-                not legacy
-                or legacy["metadata"].get("annotations", {}).get("meta.helm.sh/release-name")
-                != self.release
-            ):
+            if not self.has_helm_deployment():
                 raise AddonError(f"Refusing to adopt unrelated namespace {ns}.")
         pull = "redhat-operators-pull-secret"
         if not kube.read_object(self.ctx, "secret", pull, namespace=ns):
@@ -675,6 +684,11 @@ class Install:
             if workflow and workflow.get("labels", {}).get("addon") == NAME:
                 self.ao_request("DELETE", "/workflows/" + workflow["id"])
             for path, name in [
+                ("integrations", "aap-demo GitHub MCP"),
+                (
+                    "credentials",
+                    self.option("GITHUB_CREDENTIAL_NAME", "aap-demo GitHub PR Comment Token"),
+                ),
                 ("integrations", self.option("MCP_INTEGRATION_NAME", "aap-demo OpenShift MCP")),
                 (
                     "credentials",
@@ -699,17 +713,7 @@ class Install:
         ns = kube.read_object(self.ctx, "namespace", self.namespace)
         if ns:
             owned = ns["metadata"].get("labels", {}).get(OWNER) == NAME
-            deployment = kube.read_object(
-                self.ctx, "deployment", self.release, namespace=self.namespace
-            )
-            if (
-                not owned
-                and (deployment or {})
-                .get("metadata", {})
-                .get("annotations", {})
-                .get("meta.helm.sh/release-name")
-                != self.release
-            ):
+            if not owned and not self.has_helm_deployment():
                 raise AddonError(f"Refusing to change unrelated namespace {self.namespace}.")
             self.run(
                 ["helm", "uninstall", self.release, "-n", self.namespace, "--ignore-not-found"]
