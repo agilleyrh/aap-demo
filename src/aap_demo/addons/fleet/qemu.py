@@ -293,9 +293,10 @@ def _start(ctx: AppContext, node: Path, port: int, psutil: Any) -> None:
             stdout=log,
             stderr=log,
             start_new_session=host != "Windows",
-            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) if host == "Windows" else 0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if host == "Windows" else 0,
         )
-    for _ in range(100):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise AddonError(
                 f"QEMU could not start {node.name}.", hint=f"See {node / 'qemu-error.log'}"

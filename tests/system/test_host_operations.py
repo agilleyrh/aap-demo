@@ -79,15 +79,15 @@ def test_qemu_cli_starts_lists_and_removes_real_process(tmp_path):
 
 @pytest.mark.skipif(platform.system() != "Windows", reason="native Windows certificate store")
 def test_windows_trust_import_readback_and_remove(app_ctx, tmp_path):
-    """Use a disposable user store for writes. A real Root write can open a modal
-    Windows approval dialog that has no desktop on a hosted runner.
-    """
-    store = "AAPDemoTest" + uuid.uuid4().hex
+    """Use a disposable certificate in the personal store for unattended writes."""
+    store = "My"
 
     class IsolatedStore(SubprocessRunner):
         def run(self, argv, **kwargs):
             assert argv[0:2] == ["certutil.exe", "-user"] and argv[3] == "Root"
-            return super().run([*argv[:3], store, *argv[4:]], **kwargs)
+            result = super().run([*argv[:3], store, *argv[4:]], **kwargs)
+            print(result.stdout, result.stderr)
+            return result
 
     path = tmp_path / "unique root.crt"
     subprocess.run(
@@ -117,7 +117,7 @@ def test_windows_trust_import_readback_and_remove(app_ctx, tmp_path):
     app_ctx.runner = SubprocessRunner()
     assert not ingress_ca.system_trusts(app_ctx, path)
     # A fresh runner can have an empty CurrentUser Root store. Exercise a
-    # positive lookup using the certificate we own in the disposable store.
+    # positive lookup with the certificate we own in the personal store.
     app_ctx.runner = IsolatedStore()
     assert not ingress_ca.system_trusts(app_ctx, path)
     try:
