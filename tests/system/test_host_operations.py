@@ -116,14 +116,8 @@ def test_windows_trust_import_readback_and_remove(app_ctx, tmp_path):
     ).hexdigest()
     app_ctx.runner = SubprocessRunner()
     assert not ingress_ca.system_trusts(app_ctx, path)
-    # Read an existing trusted certificate from the actual Windows Root store.
-    exported = tmp_path / "existing-root.der"
-    subprocess.run(
-        ["certutil.exe", "-user", "-store", "Root", "0", str(exported)], check=True, timeout=30
-    )
-    trusted = tmp_path / "existing-root.crt"
-    trusted.write_text(ssl.DER_cert_to_PEM_cert(exported.read_bytes()), encoding="ascii")
-    assert ingress_ca.system_trusts(app_ctx, trusted)
+    # A fresh runner can have an empty CurrentUser Root store. Exercise a
+    # positive lookup using the certificate we own in the disposable store.
     app_ctx.runner = IsolatedStore()
     assert not ingress_ca.system_trusts(app_ctx, path)
     try:

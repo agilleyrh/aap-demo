@@ -281,10 +281,11 @@ def _start(ctx: AppContext, node: Path, port: int, psutil: Any) -> None:
             "none",
             "-serial",
             "file:" + str(node / "console.log"),
-            "-pidfile",
-            str(node / "qemu.pid"),
         ]
     )
+    pidfile = node / "qemu.pid"
+    if host != "Windows":
+        argv.extend(["-pidfile", str(pidfile)])
     with (node / "qemu-error.log").open("ab") as log:
         proc = subprocess.Popen(
             argv,
@@ -299,11 +300,23 @@ def _start(ctx: AppContext, node: Path, port: int, psutil: Any) -> None:
             raise AddonError(
                 f"QEMU could not start {node.name}.", hint=f"See {node / 'qemu-error.log'}"
             )
-        if (node / "qemu.pid").is_file() and _process(node, psutil):
+        if host == "Windows":
+            # Windows QEMU can run without creating -pidfile. Record the OS
+            # child PID after that process owns the guest's forwarded SSH port.
+            try:
+                listeners = psutil.Process(proc.pid).net_connections(kind="tcp")
+            except psutil.NoSuchProcess:
+                listeners = []
+            if any(c.status == psutil.CONN_LISTEN and c.laddr.port == port for c in listeners):
+                pidfile.write_text(str(proc.pid), encoding="ascii")
+        if pidfile.is_file() and _process(node, psutil):
             return
         time.sleep(0.1)
     proc.terminate()
-    raise AddonError(f"QEMU did not create its PID file for {node.name}.")
+    proc.wait(timeout=10)
+    raise AddonError(
+        f"QEMU did not finish starting {node.name}.", hint=f"See {node / 'qemu-error.log'}"
+    )
 
 
 def _inventory(
